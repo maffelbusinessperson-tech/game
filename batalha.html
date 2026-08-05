@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8">
+  <title>Simulador Territory Battle</title>
+  <style>
+    body { margin: 0; background: #121212; color: #fff; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; display: flex; flex-direction: column; align-items: center; }
+    #header { margin: 12px; display: flex; gap: 15px; align-items: center; }
+    button { padding: 8px 16px; font-size: 15px; cursor: pointer; border-radius: 6px; border: none; background: #0088ff; color: white; font-weight: bold; transition: 0.2s; }
+    button:hover { opacity: 0.9; }
+    #scoreboard { display: flex; gap: 12px; background: #222; padding: 10px 20px; border-radius: 8px; margin-bottom: 10px; border: 1px solid #333; flex-wrap: wrap; }
+    .score-card { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: bold; padding: 4px 10px; border-radius: 6px; background: #2a2a2a; }
+    #settingsPanel { display: none; background: #222; padding: 20px; border-radius: 10px; width: 850px; margin-bottom: 15px; border: 1px solid #444; box-shadow: 0 4px 15px rgba(0,0,0,0.6); }
+    .section { margin-bottom: 15px; border-bottom: 1px solid #333; padding-bottom: 12px; }
+    .ball-row { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+    input[type="text"] { padding: 6px; border-radius: 4px; border: 1px solid #444; background: #333; color: white; }
+    canvas { border: 2px solid #333; background: #0a0a0a; box-shadow: 0 0 25px rgba(0,0,0,0.9); }
+  </style>
+</head>
+<body>
+
+  <div id="header">
+    <h2 style="margin:0;">Territory Battle</h2>
+    <button onclick="toggleSettings()">⚙️ Configurações / Personalizar</button>
+    <button style="background: #00c853;" onclick="startBattle()">▶️ Iniciar Batalha</button>
+  </div>
+
+  <div id="scoreboard"></div>
+
+  <!-- PAINEL DE CONFIGURAÇÕES -->
+  <div id="settingsPanel">
+    <div class="section">
+      <h3>1. Fotos dos Poderes</h3>
+      <label>Gelo: <input type="file" accept="image/*" onchange="loadPowerImg(event, 'gelo')"></label>
+      <label>Espada: <input type="file" accept="image/*" onchange="loadPowerImg(event, 'espada')"></label>
+      <label>Coração: <input type="file" accept="image/*" onchange="loadPowerImg(event, 'coracao')"></label>
+      <label>Bomba: <input type="file" accept="image/*" onchange="loadPowerImg(event, 'bomba')"></label>
+      <label>Escudo: <input type="file" accept="image/*" onchange="loadPowerImg(event, 'escudo')"></label>
+      <label>Velocidade: <input type="file" accept="image/*" onchange="loadPowerImg(event, 'speed')"></label>
+      <label>Clone: <input type="file" accept="image/*" onchange="loadPowerImg(event, 'clone')"></label>
+    </div>
+
+    <div class="section">
+      <h3>2. Personalizar Bolinhas / Times</h3>
+      <div id="ballsList"></div>
+      <br>
+      <button onclick="addBallInput()">+ Adicionar Nova Bolinha</button>
+      <button style="background:#f44336;" onclick="resetSavedData()">Resetar Tudo</button>
+    </div>
+  </div>
+
+  <canvas id="gameCanvas" width="1280" height="720"></canvas>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const cols = 80;
+    const rows = 45;
+    const cellSize = canvas.width / cols;
+
+    let grid = Array(cols).fill(0).map(() => Array(rows).fill(0));
+    let factions = [];
+    let minions = [];
+    let powerUps = [];
+    let isRunning = false;
+    let gameOver = false;
+    let winnerText = "";
+    let frameCounter = 0;
+    let leaderId = null;
+
+    let powerImages = { gelo: null, espada: null, coracao: null, bomba: null, escudo: null, speed: null, clone: null };
+
+    // Carregar configurações
+    let savedConfig = localStorage.getItem('tb_cfg_v4');
+    let customConfig = savedConfig ? JSON.parse(savedConfig) : [
+      { name: 'Ender Dragon', color: '#8a2be2', imgData: null },
+      { name: 'Bee', color: '#ffd700', imgData: null },
+      { name: 'Frog', color: '#32cd32', imgData: null }
+    ];
+
+    function saveConfig() {
+      localStorage.setItem('tb_cfg_v4', JSON.stringify(customConfig));
+    }
+
+    function resetSavedData() {
+      localStorage.removeItem('tb_cfg_v4');
+      location.reload();
+    }
+
+    function renderSettingsUI() {
+      const container = document.getElementById('ballsList');
+      container.innerHTML = '';
+      customConfig.forEach((b, i) => {
+        let hasImg = b.imgData ? '✓ (Foto OK)' : '';
+        container.innerHTML += `
+          <div class="ball-row">
+            <input type="text" value="${b.name}" onchange="customConfig[${i}].name = this.value; saveConfig();">
+            <input type="color" value="${b.color}" onchange="customConfig[${i}].color = this.value; saveConfig();">
+            <input type="file" accept="image/*" onchange="loadBallImg(event, ${i})">
+            <span style="font-size:12px; color:#00e676;">${hasImg}</span>
+            <button style="background:#e53935; padding:5px 10px;" onclick="removeBall(${i})">X</button>
+          </div>
+        `;
+      });
+    }
+
+    function toggleSettings() {
+      const panel = document.getElementById('settingsPanel');
+      panel.style.display = panel.style.display === 'block' ? 'none' : 'block';
+    }
+
+    function addBallInput() {
+      customConfig.push({ name: 'Nova Bolinha', color: '#' + Math.floor(Math.random()*16777215).toString(16).padStart(6, '0'), imgData: null });
+      saveConfig();
+      renderSettingsUI();
+    }
+
+    function removeBall(index) {
+      if (customConfig.length > 2) {
+        customConfig.splice(index, 1);
+        saveConfig();
+        renderSettingsUI();
+      } else {
+        alert('Crie pelo menos 2 bolinhas!');
+      }
+    }
+
+    function loadBallImg(e, index) {
+      const file = e.target.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = function(evt) {
+          customConfig[index].imgData = evt.target.result;
+          saveConfig();
+          renderSettingsUI();
+        };
+        reader.readAsDataURL(file);
+      }
+    }
+
+    function loadPowerImg(e, type) {
+      const file = e.target.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = function(evt) {
+          const img = new Image();
+          img.src = evt.target.result;
+          powerImages[type] = img;
+        };
+        reader.readAsDataURL(file);
+      }
+    }
+
+    function startBattle() {
+      document.getElementById('settingsPanel').style.display = 'none';
+      grid = Array(cols).fill(0).map(() => Array(rows).fill(0));
+      factions = [];
+      minions = [];
+      powerUps = [];
+      gameOver = false;
+      winnerText = "";
+
+      customConfig.forEach((conf, i) => {
+        let gx = Math.floor((i + 1) * (cols / (customConfig.length + 1)));
+        let gy = Math.floor(rows / 2);
+        
+        let imgObj = null;
+        if (conf.imgData) {
+          imgObj = new Image();
+          imgObj.src = conf.imgData;
+        }
+
+        let f = {
+          id: i + 1,
+          name: conf.name,
+          color: conf.color,
+          gx: gx, gy: gy,
+          img: imgObj,
+          hp: 5, maxHp: 5,
+          alive: true,
+          freezeTimer: 0, superSword: 0, shield: false, speedTimer: 0,
+          effectPulse: 0, effectType: '',
+          dir: Math.floor(Math.random() * 4)
+        };
+        factions.push(f);
+        claimArea(gx, gy, 3, f.id);
+      });
+
+      isRunning = true;
+    }
+
+    function claimArea(cx, cy, r, id) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dy = -r; dy <= r; dy++) {
+          let nx = cx + dx, ny = cy + dy;
+          if (nx >= 0 && nx < cols && ny >= 0 && ny < rows) grid[nx][ny] = id;
+        }
+      }
+    }
+
+    function clearTerritory(id) {
+      for (let x = 0; x < cols; x++) {
+        for (let y = 0; y < rows; y++) {
+          if (grid[x][y] === id) grid[x][y] = 0;
+        }
+      }
+    }
+
+    function gameLoop() {
+      if (isRunning && !gameOver) {
+        frameCounter++;
+
+        // Spawna Power-ups (0:Gelo, 1:Espada, 2:Coração, 3:Bomba, 4:Escudo, 5:Speed, 6:Clone)
+        if (Math.random() < 0.015 && powerUps.length < 5) {
+          powerUps.push({
+            x: Math.floor(Math.random() * (cols - 10)) + 5,
+            y: Math.floor(Math.random() * (rows - 10)) + 5,
+            type: Math.floor(Math.random() * 7)
+          });
+        }
+
+        // Mover Minions
+        minions.forEach((m, idx) => {
+          m.timer--;
+          if (m.timer <= 0) { minions.splice(idx, 1); return; }
+          if (frameCounter % 3 === 0) {
+            if (Math.random() < 0.2) m.dir = Math.floor(Math.random() * 4);
+            let nx = m.gx + (m.dir === 0 ? 1 : m.dir === 1 ? -1 : 0);
+            let ny = m.gy + (m.dir === 2 ? 1 : m.dir === 3 ? -1 : 0);
+            m.gx = Math.max(0, Math.min(cols - 1, nx));
+            m.gy = Math.max(0, Math.min(rows - 1, ny));
+            grid[m.gx][m.gy] = m.ownerId;
+          }
+        });
+
+        // Mover Mobs Principais
+        factions.forEach(f => {
+          if (!f.alive) return;
+
+          let speedInterval = f.speedTimer > 0 ? 2 : 4; // Mais rápido se tiver poção de speed
+
+          if (frameCounter % speedInterval === 0) {
+            if (f.freezeTimer > 0) { f.freezeTimer--; return; }
+            if (f.superSword > 0) f.superSword--;
+            if (f.speedTimer > 0) f.speedTimer--;
+            if (f.effectPulse > 0) f.effectPulse--;
+
+            let hasTarget = false;
+
+            // IA 1: Se tiver Espada Suprema, persegue o inimigo mais próximo
+            if (f.superSword > 0) {
+              let closest = null, minDist = 999;
+              factions.forEach(target => {
+                if (target.id !== f.id && target.alive) {
+                  let d = Math.hypot(target.gx - f.gx, target.gy - f.gy);
+                  if (d < minDist) { minDist = d; closest = target; }
+                }
+              });
+
+              if (closest) {
+                hasTarget = true;
+                if (closest.gx > f.gx) f.dir = 0;
+                else if (closest.gx < f.gx) f.dir = 1;
+                else if (closest.gy > f.gy) f.dir = 2;
+                else if (closest.gy < f.gy) f.dir = 3;
+
+                // Causa dano (respeita escudo)
+                if (minDist <= 1.5) {
+                  if (closest.shield) {
+                    closest.shield = false; // Escudo absorve
+                  } else {
+                    closest.hp--;
+                    if (closest.hp <= 0) {
+                      closest.alive = false;
+                      clearTerritory(closest.id); // Terreno vira cinza ao morrer
+                    }
+                  }
+                  f.effectPulse = 10;
+                  f.effectType = 'dano';
+                }
+              }
+            }
+
+            // IA 2: Se tiver com 1 HP, foca em pegar Coração no mapa
+            if (!hasTarget && f.hp === 1) {
+              let heartPU = powerUps.find(p => p.type === 2);
+              if (heartPU) {
+                hasTarget = true;
+                if (heartPU.x > f.gx) f.dir = 0;
+                else if (heartPU.x < f.gx) f.dir = 1;
+                else if (heartPU.y > f.gy) f.dir = 2;
+                else if (heartPU.y < f.gy) f.dir = 3;
+              }
+            }
+
+            if (!hasTarget && Math.random() < 0.18) {
+              f.dir = Math.floor(Math.random() * 4);
+            }
+
+            let nx = f.gx + (f.dir === 0 ? 1 : f.dir === 1 ? -1 : 0);
+            let ny = f.gy + (f.dir === 2 ? 1 : f.dir === 3 ? -1 : 0);
+
+            if (nx <= 0 || nx >= cols - 1 || ny <= 0 || ny >= rows - 1) {
+              f.dir = (f.gx < cols/2) ? 0 : 1;
+              if (Math.random() < 0.5) f.dir = (f.gy < rows/2) ? 2 : 3;
+              nx = f.gx + (f.dir === 0 ? 1 : f.dir === 1 ? -1 : 0);
+              ny = f.gy + (f.dir === 2 ? 1 : f.dir === 3 ? -1 : 0);
+            }
+
+            f.gx = Math.max(0, Math.min(cols - 1, nx));
+            f.gy = Math.max(0, Math.min(rows - 1, ny));
+
+            grid[f.gx][f.gy] = f.id;
+
+            // Coleta de Power-ups
+            powerUps.forEach((p, idx) => {
+              let dist = Math.hypot(p.x - f.gx, p.y - f.gy);
+              if (dist <= 1.8) {
+                f.effectPulse = 20;
+                if (p.type === 0) { // Gelo
+                  f.effectType = 'gelo';
+                  factions.forEach(o => { if(o.id !== f.id && !o.shield) o.freezeTimer = 90; });
+                }
+                else if (p.type === 1) { f.superSword = 250; f.effectType = 'espada'; }
+                else if (p.type === 2) { f.maxHp++; f.hp += 2; f.effectType = 'coracao'; }
+                else if (p.type === 3) { claimArea(f.gx, f.gy, 6, f.id); f.effectType = 'bomba'; }
+                else if (p.type === 4) { f.shield = true; f.effectType = 'escudo'; }
+                else if (p.type === 5) { f.speedTimer = 200; f.effectType = 'speed'; }
+                else if (p.type === 6) { // Clone
+                  minions.push({ gx: f.gx, gy: f.gy, ownerId: f.id, color: f.color, dir: Math.floor(Math.random()*4), timer: 180 });
+                  f.effectType = 'clone';
+                }
+                powerUps.splice(idx, 1);
+              }
+            });
+          });
+
+          // Verificar Vitória
+          let aliveFactions = factions.filter(f => f.alive);
+          if (aliveFactions.length === 1) {
+            gameOver = true;
+            winnerText = `🏆 ${aliveFactions[0].name} VENCEU A BATALHA!`;
+          }
+        }
+      }
+
+      // --- RENDERIZAÇÃO NA TELA ---
+      ctx.fillStyle = '#0a0a0a';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      let territoryCounts = {};
+      let totalCells = cols * rows;
+
+      // 1. Desenhar Grade
+      for (let x = 0; x < cols; x++) {
+        for (let y = 0; y < rows; y++) {
+          let id = grid[x][y];
+          if (id !== 0) {
+            territoryCounts[id] = (territoryCounts[id] || 0) + 1;
+            let f = factions.find(item => item.id === id);
+            if (f) {
+              ctx.fillStyle = f.color;
+              ctx.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
+            }
+          }
+        }
+      }
+
+      // Descobrir Líder (Maior Porcentagem)
+      let maxCount = 0;
+      leaderId = null;
+      Object.keys(territoryCounts).forEach(id => {
+        if (territoryCounts[id] > maxCount) {
+          maxCount = territoryCounts[id];
+          leaderId = parseInt(id);
+        }
+      });
+
+      // Placar no Topo
+      if (isRunning) {
+        const sb = document.getElementById('scoreboard');
+        sb.innerHTML = '';
+        factions.forEach(f => {
+          let count = territoryCounts[f.id] || 0;
+          let pct = ((count / totalCells) * 100).toFixed(1);
+          let status = f.alive ? `♥ ${f.hp}` : '💀 MORTO';
+          let crown = f.id === leaderId && f.alive ? '👑 ' : '';
+          sb.innerHTML += `
+            <div class="score-card" style="border-left: 4px solid ${f.color}; opacity: ${f.alive ? 1 : 0.4}">
+              <span>${crown}${f.name}</span>
+              <span style="color:#ff5252;">${status}</span>
+              <span style="color:#00e676;">${pct}%</span>
+            </div>
+          `;
+        });
+      }
+
+      // 2. Power-ups
+      powerUps.forEach(p => {
+        let px = p.x * cellSize + cellSize/2;
+        let py = p.y * cellSize + cellSize/2;
+        let types = ['gelo', 'espada', 'coracao', 'bomba', 'escudo', 'speed', 'clone'];
+        let img = powerImages[types[p.type]];
+
+        if (img) {
+          ctx.drawImage(img, px - cellSize, py - cellSize, cellSize * 2, cellSize * 2);
+        } else {
+          ctx.fillStyle = ['#00bfff', '#ff3333', '#ff69b4', '#ff8c00', '#ffd700', '#76ff03', '#e040fb'][p.type];
+          ctx.beginPath();
+          ctx.arc(px, py, cellSize * 0.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      // 3. Minions
+      minions.forEach(m => {
+        let px = m.gx * cellSize + cellSize/2;
+        let py = m.gy * cellSize + cellSize/2;
+        ctx.fillStyle = m.color;
+        ctx.beginPath();
+        ctx.arc(px, py, cellSize * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // 4. Mobs Principais
+      factions.forEach(f => {
+        if (!f.alive) return;
+        let px = f.gx * cellSize + cellSize/2;
+        let py = f.gy * cellSize + cellSize/2;
+
+        // Pulso ao pegar poder
+        if (f.effectPulse > 0) {
+          ctx.save();
+          ctx.strokeStyle = '#00bfff';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(px, py, cellSize * (2.5 - f.effectPulse * 0.08), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Coroa do Líder
+        if (f.id === leaderId) {
+          ctx.font = '16px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('👑', px, py - cellSize * 1.8);
+        }
+
+        // Escudo Visual
+        if (f.shield) {
+          ctx.strokeStyle = '#ffd700';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(px, py, cellSize * 1.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Avatar (Foto ou Círculo)
+        if (f.img && f.img.complete) {
+          ctx.drawImage(f.img, px - cellSize, py - cellSize, cellSize * 2, cellSize * 2);
+        } else {
+          ctx.fillStyle = f.color;
+          ctx.beginPath();
+          ctx.arc(px, py, cellSize, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+
+        // Gelo
+        if (f.freezeTimer > 0) {
+          ctx.fillStyle = 'rgba(0, 191, 255, 0.65)';
+          ctx.fillRect(px - cellSize * 1.2, py - cellSize * 1.2, cellSize * 2.4, cellSize * 2.4);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '10px sans-serif';
+          ctx.fillText('❄️', px - cellSize, py - cellSize);
+        }
+
+        // Vida
+        ctx.fillStyle = '#ff3333';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('♥ ' + f.hp, px, py - cellSize - 4);
+      });
+
+      // Tela de Vitória
+      if (gameOver) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = '#ffd700';
+        ctx.font = 'bold 42px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(winnerText, canvas.width / 2, canvas.height / 2);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '20px sans-serif';
+        ctx.fillText('Clique em "▶️ Iniciar Batalha" para jogar novamente!', canvas.width / 2, canvas.height / 2 + 50);
+      }
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    renderSettingsUI();
+    gameLoop();
+  </script>
+</body>
+</html>
